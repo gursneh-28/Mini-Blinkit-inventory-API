@@ -192,3 +192,111 @@ test("filters products by category", async () => {
     !response.body.some(p => p.id === bakery.body.id)
   );
 });
+
+
+// 6. Successfully restocks a product.
+test("restocks a product and updates available stock", async () => {
+  const created = await addProduct({
+    name: `Restock Test ${Date.now()}`,
+    category: "Restock Test",
+    price: 30,
+    stock_qty: 50
+  });
+
+  assert.equal(created.status, 201);
+
+  const response = await request(app)
+    .patch(`/api/products/${created.body.id}/stock`)
+    .send({ quantity: 20 });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.stock_qty, 70);
+  assert.equal(response.body.reserved_qty, 0);
+  assert.equal(response.body.available_qty, 70);
+});
+
+// 7. Restocking preserves existing reservations.
+test("restocks without changing reserved stock", async () => {
+  const created = await addProduct({
+    name: `Reserved Restock Test ${Date.now()}`,
+    category: "Restock Test",
+    price: 30,
+    stock_qty: 50
+  });
+
+  assert.equal(created.status, 201);
+
+  const reserved = await request(app)
+    .post("/api/reservations")
+    .send({
+      product_id: created.body.id,
+      quantity: 10
+    });
+
+  assert.equal(reserved.status, 201);
+
+  const response = await request(app)
+    .patch(`/api/products/${created.body.id}/stock`)
+    .send({ quantity: 20 });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.stock_qty, 70);
+  assert.equal(response.body.reserved_qty, 10);
+  assert.equal(response.body.available_qty, 60);
+});
+
+// 8. Rejects invalid restock quantities.
+test("rejects invalid restock quantities", async () => {
+  const created = await addProduct({
+    name: `Invalid Restock Test ${Date.now()}`,
+    category: "Restock Test",
+    price: 30,
+    stock_qty: 50
+  });
+
+  assert.equal(created.status, 201);
+
+  for (const quantity of [0, -1, 1.5, "20", 1000001, null]) {
+    const response = await request(app)
+      .patch(`/api/products/${created.body.id}/stock`)
+      .send({ quantity });
+
+    assert.equal(response.status, 400);
+    assert.equal(response.body.error.code, "VALIDATION_ERROR");
+  }
+});
+
+// 9. Returns 404 for an unknown product.
+test("returns 404 when restocking an unknown product", async () => {
+  const response = await request(app)
+    .patch("/api/products/2147483647/stock")
+    .send({ quantity: 10 });
+
+  assert.equal(response.status, 404);
+  assert.equal(response.body.error.code, "NOT_FOUND");
+});
+
+
+// 10. Prevents stock overflow.
+test("prevents restocking beyond the database integer limit", async () => {
+  const created = await addProduct({
+    name: `Overflow Test ${Date.now()}`,
+    category: "Restock Test",
+    price: 30,
+    stock_qty: 1000000
+  });
+
+  assert.equal(created.status, 201);
+
+  await db.query(
+    "UPDATE products SET stock_qty = 2147483640 WHERE id = $1",
+    [created.body.id]
+  );
+
+  const response = await request(app)
+    .patch(`/api/products/${created.body.id}/stock`)
+    .send({ quantity: 10 });
+
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error.code, "STOCK_LIMIT_EXCEEDED");
+});

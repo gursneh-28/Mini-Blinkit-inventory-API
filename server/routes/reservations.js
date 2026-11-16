@@ -5,6 +5,60 @@ const expireReservations = require("../utils/expireReservations");
 
 const router = express.Router();
 
+
+// GET /api/reservations - retrieve complete reservation history
+router.get("/", async (req, res, next) => {
+  let client;
+  let transactionStarted = false;
+
+  try {
+    client = await db.pool.connect();
+
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    // Update expired reservations before retrieving history
+    await expireReservations(client);
+
+    const result = await client.query(`
+      SELECT
+        r.id,
+        r.product_id,
+        p.name AS product_name,
+        p.category AS product_category,
+        r.quantity,
+        r.status,
+        r.created_at,
+        r.expires_at
+      FROM reservations r
+      JOIN products p ON r.product_id = p.id
+      ORDER BY r.created_at DESC, r.id DESC
+    `);
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+
+    return res.status(200).json(result.rows);
+
+  } catch (err) {
+    if (client && transactionStarted) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Rollback failed:", rollbackError.message);
+      }
+    }
+
+    next(err);
+
+  } finally {
+    if (client) {
+      client.release();
+    }
+  }
+});
+
+
 const configuredTtl = Number(process.env.RESERVATION_TTL_MINUTES);
 const RESERVATION_TTL_MINUTES =
   Number.isFinite(configuredTtl) && configuredTtl > 0

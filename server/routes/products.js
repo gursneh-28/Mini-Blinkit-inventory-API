@@ -62,6 +62,64 @@ router.post("/", async (req, res, next) => {
 });
 
 
+// PATCH /api/products/:id/stock - restock an existing product
+router.patch("/:id/stock", async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const { quantity } = req.body || {};
+
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: "Invalid product ID" },
+      });
+    }
+
+    if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 1000000) {
+      return res.status(400).json({
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "quantity must be a whole number between 1 and 1000000",
+        },
+      });
+    }
+
+    const result = await db.query(
+      `UPDATE products
+       SET stock_qty = stock_qty + $1,
+           updated_at = NOW()
+       WHERE id = $2
+         AND stock_qty <= 2147483647 - $1
+       RETURNING *`,
+      [quantity, id]
+    );
+
+    if (result.rows.length === 0) {
+      const existing = await db.query(
+        "SELECT id FROM products WHERE id = $1",
+        [id]
+      );
+
+      if (existing.rows.length === 0) {
+        return res.status(404).json({
+          error: { code: "NOT_FOUND", message: "Product not found" },
+        });
+      }
+
+      return res.status(409).json({
+        error: {
+          code: "STOCK_LIMIT_EXCEEDED",
+          message: "Restocking would exceed the maximum stock quantity",
+        },
+      });
+    }
+
+    return res.status(200).json(toProduct(result.rows[0]));
+  } catch (err) {
+    next(err);
+  }
+});
+
+
 // GET /api/products
 router.get("/", async (req, res, next) => {
   let client;
