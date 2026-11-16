@@ -436,7 +436,6 @@ export default function App() {
 
       {/* My Reservations */}
       <h2>My Reservations</h2>
-      <p>Reservation history is saved in the database and remains available after refreshing the page.</p>
 
       <div className="table-wrapper">
         <table>
